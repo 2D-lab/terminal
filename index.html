@@ -1,0 +1,550 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<title>Invite de commandes - C:\Windows\system32\cmd.exe</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    background: #1e1e1e;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 100vh;
+    font-family: "Segoe UI", sans-serif;
+    padding: 20px;
+  }
+
+  .window {
+    width: min(900px, 96vw);
+    height: min(560px, 88vh);
+    background: #0c0c0c;
+    border-radius: 8px;
+    overflow: hidden;
+    box-shadow: 0 20px 60px rgba(0,0,0,0.6), 0 0 0 1px rgba(255,255,255,0.06);
+    display: flex;
+    flex-direction: column;
+  }
+
+  .titlebar {
+    height: 30px;
+    background: linear-gradient(180deg, #2b2b2b, #1f1f1f);
+    display: flex;
+    align-items: center;
+    padding: 0 8px 0 10px;
+    -webkit-user-select: none;
+    user-select: none;
+    border-bottom: 1px solid #000;
+  }
+
+  .titlebar .icon {
+    width: 14px;
+    height: 14px;
+    margin-right: 8px;
+    background: #ccc;
+    border-radius: 2px;
+    flex-shrink: 0;
+    background: repeating-linear-gradient(45deg, #111 0 2px, #ccc 2px 4px);
+  }
+
+  .titlebar .title {
+    flex: 1;
+    color: #cfcfcf;
+    font-size: 12px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .titlebar .controls {
+    display: flex;
+    gap: 2px;
+  }
+
+  .titlebar .controls button {
+    width: 30px;
+    height: 22px;
+    background: transparent;
+    border: none;
+    color: #cfcfcf;
+    font-family: "Segoe UI", sans-serif;
+    font-size: 12px;
+    cursor: pointer;
+    border-radius: 2px;
+  }
+
+  .titlebar .controls button:hover {
+    background: rgba(255,255,255,0.12);
+  }
+
+  .titlebar .controls button.close:hover {
+    background: #e81123;
+    color: #fff;
+  }
+
+  .screen {
+    flex: 1;
+    background: #0c0c0c;
+    color: #f2f2f2;
+    font-family: "Cascadia Mono", "Consolas", "Lucida Console", monospace;
+    font-size: 14px;
+    line-height: 1.35;
+    padding: 8px 10px;
+    overflow-y: auto;
+    white-space: pre-wrap;
+    word-break: break-word;
+    cursor: text;
+  }
+
+  .screen::-webkit-scrollbar { width: 12px; }
+  .screen::-webkit-scrollbar-track { background: #0c0c0c; }
+  .screen::-webkit-scrollbar-thumb { background: #4a4a4a; border: 3px solid #0c0c0c; border-radius: 6px; }
+
+  .line { min-height: 1.35em; }
+
+  .prompt-line {
+    display: flex;
+    flex-wrap: wrap;
+  }
+
+  .prompt-label {
+    color: #f2f2f2;
+    white-space: pre;
+  }
+
+  .input-row {
+    display: flex;
+    flex: 1;
+    min-width: 50px;
+  }
+
+  #cmdInput {
+    background: transparent;
+    border: none;
+    outline: none;
+    color: #f2f2f2;
+    font-family: inherit;
+    font-size: inherit;
+    flex: 1;
+    caret-color: transparent;
+    min-width: 20px;
+  }
+
+  .cursor {
+    display: inline-block;
+    width: 8px;
+    height: 16px;
+    background: #f2f2f2;
+    margin-left: 1px;
+    vertical-align: middle;
+    animation: blink 1s steps(1) infinite;
+    position: relative;
+    top: 2px;
+  }
+
+  @keyframes blink {
+    0%, 49% { opacity: 1; }
+    50%, 100% { opacity: 0; }
+  }
+
+  .error-text { color: #f2f2f2; }
+</style>
+</head>
+<body>
+
+<div class="window">
+  <div class="titlebar">
+    <div class="icon"></div>
+    <div class="title">Invite de commandes</div>
+    <div class="controls">
+      <button title="Réduire">&#x2013;</button>
+      <button title="Agrandir">&#x25A1;</button>
+      <button class="close" title="Fermer">&#x2715;</button>
+    </div>
+  </div>
+  <div class="screen" id="screen"></div>
+</div>
+
+<script>
+(function () {
+  const screen = document.getElementById('screen');
+
+  // ---- Etat simulé du système de fichiers ----
+  const userName = 'Utilisateur';
+  const computerName = 'DESKTOP-9K3F2A1';
+  let currentPath = 'C:\\Users\\' + userName;
+
+  // Arborescence simulée simple : chaque dossier a des sous-dossiers et fichiers
+  const fs = {
+    'C:': {
+      dirs: {
+        'Users': {
+          dirs: {
+            [userName]: {
+              dirs: {
+                'Desktop': { dirs: {}, files: [] },
+                'Documents': { dirs: {}, files: ['rapport.docx', 'notes.txt'] },
+                'Downloads': { dirs: {}, files: ['installateur.exe'] },
+                'Pictures': { dirs: {}, files: ['photo1.jpg', 'photo2.jpg'] }
+              },
+              files: []
+            }
+          },
+          files: []
+        },
+        'Windows': { dirs: { 'System32': { dirs: {}, files: ['cmd.exe', 'notepad.exe'] } }, files: [] },
+        'Program Files': { dirs: {}, files: [] }
+      },
+      files: []
+    }
+  };
+
+  function resolveNode(path) {
+    const parts = path.split('\\').filter(Boolean);
+    let node = fs[parts[0]];
+    if (!node) return null;
+    for (let i = 1; i < parts.length; i++) {
+      if (!node.dirs || !node.dirs[parts[i]]) return null;
+      node = node.dirs[parts[i]];
+    }
+    return node;
+  }
+
+  // ---- Historique de commandes ----
+  let history = [];
+  let historyIndex = -1;
+
+  // ---- Rendu écran ----
+  function printLine(text) {
+    const div = document.createElement('div');
+    div.className = 'line';
+    div.textContent = text;
+    screen.appendChild(div);
+  }
+
+  function printRaw(html) {
+    const div = document.createElement('div');
+    div.className = 'line';
+    div.innerHTML = html;
+    screen.appendChild(div);
+  }
+
+  function scrollBottom() {
+    screen.scrollTop = screen.scrollHeight;
+  }
+
+  function getPromptText() {
+    return currentPath + '>';
+  }
+
+  function formatDate(d) {
+    const days = ['dim','lun','mar','mer','jeu','ven','sam'];
+    const dd = String(d.getDate()).padStart(2,'0');
+    const mm = String(d.getMonth()+1).padStart(2,'0');
+    const yyyy = d.getFullYear();
+    return days[d.getDay()] + ' ' + dd + '/' + mm + '/' + yyyy;
+  }
+
+  function formatTime(d) {
+    const hh = String(d.getHours()).padStart(2,'0');
+    const mi = String(d.getMinutes()).padStart(2,'0');
+    const ss = String(d.getSeconds()).padStart(2,'0');
+    return hh + ':' + mi + ':' + ss + ',' + String(d.getMilliseconds()).padStart(2,'0');
+  }
+
+  // ---- Commandes ----
+  const commands = {
+    help: () => {
+      printLine('Commandes disponibles pour cette invite de commandes simulée :');
+      printLine('');
+      const list = [
+        ['HELP',    'Affiche cette liste d\'aide.'],
+        ['DIR',     'Affiche la liste des fichiers et sous-dossiers.'],
+        ['CD',      'Affiche ou change le dossier actuel. Ex : cd Documents / cd ..'],
+        ['CLS',     'Efface l\'écran.'],
+        ['ECHO',    'Affiche un message.'],
+        ['DATE',    'Affiche la date du jour.'],
+        ['TIME',    'Affiche l\'heure actuelle.'],
+        ['WHOAMI',  'Affiche l\'utilisateur actuel.'],
+        ['VER',     'Affiche la version du système simulé.'],
+        ['MKDIR',   'Crée un nouveau dossier. Ex : mkdir Projets'],
+        ['RMDIR',   'Supprime un dossier. Ex : rmdir Projets'],
+        ['COLOR',   'Change la couleur du texte. Ex : color 0A'],
+        ['HOSTNAME','Affiche le nom de l\'ordinateur.'],
+        ['EXIT',    'Ferme la session (simulée).']
+      ];
+      list.forEach(([cmd, desc]) => printLine('  ' + cmd.padEnd(10) + desc));
+    },
+
+    dir: () => {
+      const node = resolveNode(currentPath);
+      printLine(' Le volume dans le lecteur C n\'a pas de nom.');
+      printLine(' Le numéro de série du volume est 4C1A-7F2E');
+      printLine('');
+      printLine(' Répertoire de ' + currentPath);
+      printLine('');
+      const now = new Date();
+      const dateStr = String(now.getDate()).padStart(2,'0') + '/' + String(now.getMonth()+1).padStart(2,'0') + '/' + now.getFullYear();
+      const timeStr = String(now.getHours()).padStart(2,'0') + ':' + String(now.getMinutes()).padStart(2,'0');
+      if (!node) {
+        printLine('Le chemin d\'accès spécifié est introuvable.');
+        return;
+      }
+      let dirCount = 0;
+      let fileCount = 0;
+      printLine(dateStr + '  ' + timeStr + '    <DIR>          .');
+      printLine(dateStr + '  ' + timeStr + '    <DIR>          ..');
+      Object.keys(node.dirs || {}).forEach(d => {
+        printLine(dateStr + '  ' + timeStr + '    <DIR>          ' + d);
+        dirCount++;
+      });
+      (node.files || []).forEach(f => {
+        const size = (Math.floor(Math.random()*900)+100) + ' 128';
+        printLine(dateStr + '  ' + timeStr + '           ' + size.padStart(10) + ' ' + f);
+        fileCount++;
+      });
+      printLine('               ' + fileCount + ' fichier(s)');
+      printLine('               ' + dirCount + ' Rép(s)  128 849 018 880 octets libres');
+    },
+
+    cls: () => {
+      screen.innerHTML = '';
+    },
+
+    echo: (args) => {
+      if (args.length === 0) {
+        printLine('ECHO est activé.');
+      } else {
+        printLine(args.join(' '));
+      }
+    },
+
+    date: () => {
+      printLine('La date actuelle : ' + formatDate(new Date()));
+      printLine('Entrez la nouvelle date : (jj-mm-aa) ');
+    },
+
+    time: () => {
+      printLine('L\'heure actuelle : ' + formatTime(new Date()));
+      printLine('Entrez la nouvelle heure : ');
+    },
+
+    whoami: () => {
+      printLine(computerName.toLowerCase() + '\\' + userName.toLowerCase());
+    },
+
+    hostname: () => {
+      printLine(computerName);
+    },
+
+    ver: () => {
+      printLine('');
+      printLine('Microsoft Windows [version 10.0.19045.3803] (simulation web)');
+    },
+
+    cd: (args) => {
+      if (args.length === 0) {
+        printLine(currentPath);
+        return;
+      }
+      const target = args.join(' ');
+      if (target === '..') {
+        const parts = currentPath.split('\\');
+        if (parts.length > 1) {
+          parts.pop();
+          currentPath = parts.join('\\') || 'C:';
+          if (!currentPath.includes('\\')) currentPath += '\\';
+        }
+        return;
+      }
+      if (target === '\\') {
+        currentPath = currentPath.split('\\')[0] + '\\';
+        return;
+      }
+      const node = resolveNode(currentPath);
+      if (node && node.dirs && node.dirs[target]) {
+        currentPath = currentPath.replace(/\\$/, '') + '\\' + target;
+      } else {
+        printLine('Le chemin d\'accès spécifié est introuvable.');
+      }
+    },
+
+    mkdir: (args) => {
+      if (args.length === 0) {
+        printLine('La syntaxe de la commande n\'est pas correcte.');
+        return;
+      }
+      const node = resolveNode(currentPath);
+      if (!node) return;
+      if (!node.dirs) node.dirs = {};
+      const name = args.join(' ');
+      if (node.dirs[name]) {
+        printLine('Un sous-répertoire ou un fichier ' + name + ' existe déjà.');
+      } else {
+        node.dirs[name] = { dirs: {}, files: [] };
+      }
+    },
+
+    rmdir: (args) => {
+      if (args.length === 0) {
+        printLine('La syntaxe de la commande n\'est pas correcte.');
+        return;
+      }
+      const node = resolveNode(currentPath);
+      const name = args.join(' ');
+      if (node && node.dirs && node.dirs[name]) {
+        delete node.dirs[name];
+      } else {
+        printLine('Le chemin d\'accès spécifié est introuvable.');
+      }
+    },
+
+    color: () => {
+      // effet visuel simple, non implémenté en profondeur
+      printLine('');
+    },
+
+    exit: () => {
+      printLine('La session a été fermée. (Actualisez la page pour recommencer.)');
+    }
+  };
+
+  function runCommand(raw) {
+    const trimmed = raw.trim();
+    if (trimmed === '') return;
+    const parts = trimmed.split(/\s+/);
+    const cmdName = parts[0].toLowerCase();
+    const args = parts.slice(1);
+
+    if (commands[cmdName]) {
+      commands[cmdName](args);
+    } else {
+      printLine('\'' + parts[0] + '\' n\'est pas reconnu en tant que commande interne');
+      printLine('ou externe, un programme exécutable ou un fichier de commandes.');
+    }
+  }
+
+  // ---- Ligne d'invite active ----
+  function createPromptLine() {
+    const wrapper = document.createElement('div');
+    wrapper.className = 'prompt-line';
+
+    const label = document.createElement('span');
+    label.className = 'prompt-label';
+    label.textContent = getPromptText() + ' ';
+    wrapper.appendChild(label);
+
+    const inputRow = document.createElement('span');
+    inputRow.className = 'input-row';
+
+    const displaySpan = document.createElement('span');
+    displaySpan.className = 'typed-text';
+    displaySpan.style.whiteSpace = 'pre';
+
+    const cursor = document.createElement('span');
+    cursor.className = 'cursor';
+
+    inputRow.appendChild(displaySpan);
+    inputRow.appendChild(cursor);
+    wrapper.appendChild(inputRow);
+
+    screen.appendChild(wrapper);
+    scrollBottom();
+
+    return { wrapper, label, displaySpan, cursor };
+  }
+
+  let currentInputValue = '';
+  let active = null;
+
+  function refreshActiveLine() {
+    if (active) {
+      active.displaySpan.textContent = currentInputValue;
+    }
+  }
+
+  function finalizeLine() {
+    active.label.textContent = getPromptText() + ' ' + currentInputValue;
+    active.displaySpan.remove();
+    active.cursor.remove();
+  }
+
+  function newPromptCycle() {
+    currentInputValue = '';
+    active = createPromptLine();
+    scrollBottom();
+  }
+
+  // ---- Intro façon boot CMD ----
+  function boot() {
+    printLine('Microsoft Windows [version 10.0.19045.3803]');
+    printLine('(c) Microsoft Corporation. Tous droits réservés.');
+    printLine('');
+    newPromptCycle();
+  }
+
+  document.addEventListener('keydown', (e) => {
+    if (!active) return;
+
+    if (e.key === 'Enter') {
+      const commandText = currentInputValue;
+      finalizeLine();
+      history.push(commandText);
+      historyIndex = history.length;
+      if (commandText.trim().toLowerCase() === 'cls') {
+        commands.cls();
+        newPromptCycle();
+        return;
+      }
+      runCommand(commandText);
+      newPromptCycle();
+      e.preventDefault();
+      return;
+    }
+
+    if (e.key === 'Backspace') {
+      currentInputValue = currentInputValue.slice(0, -1);
+      refreshActiveLine();
+      e.preventDefault();
+      return;
+    }
+
+    if (e.key === 'ArrowUp') {
+      if (history.length > 0) {
+        historyIndex = Math.max(0, historyIndex - 1);
+        currentInputValue = history[historyIndex] || '';
+        refreshActiveLine();
+      }
+      e.preventDefault();
+      return;
+    }
+
+    if (e.key === 'ArrowDown') {
+      if (history.length > 0) {
+        historyIndex = Math.min(history.length, historyIndex + 1);
+        currentInputValue = history[historyIndex] || '';
+        refreshActiveLine();
+      }
+      e.preventDefault();
+      return;
+    }
+
+    if (e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey) {
+      currentInputValue += e.key;
+      refreshActiveLine();
+      scrollBottom();
+      e.preventDefault();
+    }
+  });
+
+  screen.addEventListener('click', () => {
+    // garde le focus visuel sur le terminal
+  });
+
+  boot();
+})();
+</script>
+
+</body>
+</html>
